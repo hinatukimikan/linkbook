@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-<!-- build 2026-12-21 00:00 JST -->
+<!-- build 2026-12-21 00:03 JST -->
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow, noarchive">
@@ -536,32 +536,42 @@ html.offline .count::after{content:"・オフライン（前回の内容）";col
     const people = sortPeople([...new Set([].concat(...ROWS.map(r => r.people)))]);
     // 一覧にもういない名前・まとめは選択から外す（読み込み中で0件のときは外さない）
     if (ROWS.length) state.person = state.person.filter(p => people.includes(p));
+    // 見出し付きのかたまり（まとめのシャニ／それ以外、出演者のユニット）。
+    // 見出しの名前を押すと中を全部選ぶ（全部選ばれていれば全部外す）。▾ は開く・たたむ（PC だけ）
+    const catBlock = (box, sec, name, list, count, key, what) => {
+      if (!list.length) return;
+      const all = list.every(v => state[sec].includes(v));
+      const fold = el("button", {type:"button", class:"gcat-fold", "aria-expanded":String(!folded[key]), "aria-label":name + "を開く・たたむ", text:folded[key] ? "▸" : "▾"});
+      fold.onclick = () => { folded[key] = !folded[key]; try { localStorage.setItem("seiyu-fold", JSON.stringify(folded)); } catch(e) {} render(); };
+      const pickAll = el("button", {type:"button", class:"gcat-pick", "aria-pressed":String(all), title:name + (all ? "の" + what + "を全部外す" : "の" + what + "を全部選ぶ")}, name, el("small", {class:"n", text:String(count)}));
+      pickAll.onclick = () => {
+        state[sec] = all ? state[sec].filter(v => !list.includes(v)) : state[sec].concat(list.filter(v => !state[sec].includes(v)));
+        save(); render();
+      };
+      const head = el("div", {class:"gcat" + (folded[key] ? " folded" : "")}, fold, pickAll);
+      const items = el("div", {class:"gcat-items" + (folded[key] ? " folded" : "")});
+      list.forEach(v => items.append(chip(v, isOn(sec, v), () => pick(sec, v), "", cnt[sec][v])));
+      box.append(head, items);
+    };
     const pc = $("personChips"); pc.replaceChildren();
-    if (people.length) ["すべて", ...people].forEach(p => pc.append(chip(p, isOn("person", p), () => pick("person", p), p === "すべて" ? "出演者：" : "", p === "すべて" ? ROWS.length : cnt.person[p])));
+    if (people.length) {
+      pc.append(chip("すべて", isOn("person", "すべて"), () => pick("person", "すべて"), "出演者：", ROWS.length));
+      // ユニット別に並べる（CAST の順）。ユニットにいない人は「その他」（五十音順）
+      const units = CAST.map(([u, m]) => [u, m.map(x => x[0]).filter(n => people.includes(n))]);
+      const inUnit = new Set([].concat(...units.map(u => u[1])));
+      units.push(["その他", people.filter(p => !inUnit.has(p))]);
+      units.forEach(([u, list]) => catBlock(pc, "person", u, list, ROWS.filter(r => r.people.some(p => list.includes(p))).length, "unit-" + u, "人"));
+    }
     const groups = allGroups();
     if (ROWS.length) state.group = state.group.filter(g => groups.includes(g));
     const gc = $("groupChips"); gc.replaceChildren();
     if (groups.length) {
       gc.append(chip("すべて", isOn("group", "すべて"), () => pick("group", "すべて"), "まとめ：", ROWS.length));
       // シャニ／それ以外 に分けて並べる
-      // 見出しの名前を押すと中のまとめを全部選ぶ（全部選ばれていれば全部外す）。▾ は開く・たたむ（PC だけ）
       const cats = groupCatMap();
       GROUP_CATS.forEach(cat => {
         const list = groups.filter(g => cats[g] === cat);
-        if (!list.length) return;
-        const key = "gcat-" + cat;
-        const all = list.every(g => state.group.includes(g));
-        const fold = el("button", {type:"button", class:"gcat-fold", "aria-expanded":String(!folded[key]), "aria-label":cat + "を開く・たたむ", text:folded[key] ? "▸" : "▾"});
-        fold.onclick = () => { folded[key] = !folded[key]; try { localStorage.setItem("seiyu-fold", JSON.stringify(folded)); } catch(e) {} render(); };
-        const name = el("button", {type:"button", class:"gcat-pick", "aria-pressed":String(all), title:all ? cat + "のまとめを全部外す" : cat + "のまとめを全部選ぶ"}, cat, el("small", {class:"n", text:String(list.reduce((s, g) => s + (cnt.group[g] || 0), 0))}));
-        name.onclick = () => {
-          state.group = all ? state.group.filter(g => !list.includes(g)) : state.group.concat(list.filter(g => !state.group.includes(g)));
-          save(); render();
-        };
-        const head = el("div", {class:"gcat" + (folded[key] ? " folded" : "")}, fold, name);
-        const box = el("div", {class:"gcat-items" + (folded[key] ? " folded" : "")});
-        list.forEach(g => box.append(chip(g, isOn("group", g), () => pick("group", g), "", cnt.group[g])));
-        gc.append(head, box);
+        catBlock(gc, "group", cat, list, list.reduce((s, g) => s + (cnt.group[g] || 0), 0), "gcat-" + cat, "まとめ");
       });
     }
     gc.hidden = !groups.length;
