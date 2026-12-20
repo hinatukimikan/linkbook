@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-<!-- build 2026-12-21 00:03 JST -->
+<!-- build 2026-12-21 00:09 JST -->
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow, noarchive">
@@ -173,6 +173,7 @@ html,body{max-width:100%;overflow-x:hidden}
 .lightbox .lb-selnow{flex:1;min-width:0;text-align:right;font-weight:400;font-size:12px;color:var(--accent);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .lightbox .lb-row .chip{padding:4px 11px;font-size:13px}
 .lightbox .lb-row .lb-cat{font-weight:700}
+.lightbox .lb-sub{flex-basis:100%;font-size:12px;color:var(--muted)}
 .lightbox .lb-unit{flex-basis:100%;display:flex;flex-wrap:wrap;gap:6px;padding-top:6px;border-top:1px dashed var(--line)}
 .lightbox .lb-speed{align-items:center;flex-wrap:nowrap}
 .lightbox .lb-speed input{flex:1;min-width:0;accent-color:var(--accent)}
@@ -868,8 +869,10 @@ html.offline .count::after{content:"・オフライン（前回の内容）";col
   // 一覧に今出ているサムネイルを上から順にたどる（投稿をまたいで前後へ移れる）
   // スライドショー：一定時間ごとに次の画像へ（最後まで行ったら最初に戻る）。動画は流さずサムネイルを出す
   // 設定（速さ・シャッフル・動画を飛ばす）は端末に覚えておく
-  const slideCfg = {sec:4, shuffle:false, skipVideo:false};
+  // hideGroups / hideTags：スライドショーに出さないまとめ・タグ（ご飯画像など）
+  const slideCfg = {sec:4, shuffle:false, skipVideo:false, hideGroups:[], hideTags:[]};
   try { Object.assign(slideCfg, JSON.parse(localStorage.getItem("seiyu-slide") || "{}")); } catch(e) {}
+  ["hideGroups", "hideTags"].forEach(k => { if (!Array.isArray(slideCfg[k])) slideCfg[k] = []; });
   slideCfg.sec = Math.min(60, Math.max(1, Math.round(+slideCfg.sec) || 4));
   const saveSlide = () => { try { localStorage.setItem("seiyu-slide", JSON.stringify(slideCfg)); } catch(e) {} };
   let lbNav = null, lbToggle = null, lbTimer = null;
@@ -877,15 +880,17 @@ html.offline .count::after{content:"・オフライン（前回の内容）";col
     const lb = $("lightbox");
     // slideMode：このスライドショー中はシャッフル・動画を飛ばすの設定を使う（ふだんの拡大表示は一覧の順のまま）
     let slideMode = !!autoplay, playing = !!autoplay, panelOpen = false, shown = 0;
-    const openSecs = new Set();   // パネルで開いている欄（出演者・種類・まとめ。最初はたたんである）
+    const openSecs = new Set();   // パネルで開いている欄（出演者・種類・まとめ・出さないもの。最初はたたんである）
     let items = [], i = 0;
     // 画像の並びを一覧から作る。keep があればその画像から（シャッフル中は keep を先頭に）
     const buildItems = keep => {
       const all = [...document.querySelectorAll("#list .pic")].map(x => x.lbItem).filter(Boolean);
-      let list = slideMode && slideCfg.skipVideo ? all.filter(it => !(it.p.yt || it.p.xvideo)) : all.slice();
+      const hidden = it => slideCfg.hideGroups.includes(it.r.group) || String(it.r.tags || "").split(/\s+/).some(t => t && slideCfg.hideTags.includes(t));
+      let list = !slideMode ? all.slice() : all.filter(it => !(slideCfg.skipVideo && (it.p.yt || it.p.xvideo)) && !hidden(it));
       if (slideMode && slideCfg.shuffle) {
+        const hasKeep = keep && list.includes(keep);
         for (let a = list.length - 1; a > 0; a--) { const b = Math.floor(Math.random() * (a + 1)); [list[a], list[b]] = [list[b], list[a]]; }
-        if (keep) { list = list.filter(x => x !== keep); list.unshift(keep); }
+        if (hasKeep) { list = list.filter(x => x !== keep); list.unshift(keep); }
         items = list; i = 0; return;
       }
       items = list;
@@ -924,7 +929,8 @@ html.offline .count::after{content:"・オフライン（前回の内容）";col
       const fold = (key, title, ...kids) => {
         const open = openSecs.has(key);
         const head = el("button", {type:"button", class:"lb-fold", "aria-expanded":String(open)}, el("span", {class:"lb-arrow", text:open ? "▾" : "▸"}), title);
-        head.append(el("span", {class:"lb-selnow", text:state[key].length ? state[key].join("・") : "すべて"}));
+        const sel = key === "hide" ? slideCfg.hideGroups.concat(slideCfg.hideTags.map(t => "#" + t)) : state[key];
+        head.append(el("span", {class:"lb-selnow", text:sel.length ? sel.join("・") : key === "hide" ? "なし" : "すべて"}));
         head.onclick = () => { if (open) openSecs.delete(key); else openSecs.add(key); draw(); };
         const row = el("div", {class:"lb-row"});
         kids.forEach(k => row.append(k));
@@ -990,6 +996,20 @@ html.offline .count::after{content:"・オフライン（前回の内容）";col
       // シャッフル・動画を飛ばす（変えたら今の画像はそのままで並びを作り直す）
       const opt = (key, text) => chip(text, slideCfg[key], () => { slideCfg[key] = !slideCfg[key]; saveSlide(); slideMode = true; buildItems(items[i]); draw(); });
       sec("並び", opt("shuffle", "シャッフル"), opt("skipVideo", "動画を飛ばす"));
+      // 出さないもの：選んだまとめ・タグのリンクはスライドショーに出さない（一覧には出る。端末に覚えておく）
+      const hideRow = fold("hide", "出さないもの");
+      const hideLine = (title, key, names, label) => {
+        if (!names.length) return;
+        const line = el("div", {class:"lb-unit"}, el("span", {class:"lb-sub", text:title}));
+        names.forEach(n => line.append(chip(label(n), slideCfg[key].includes(n), () => {
+          slideCfg[key] = slideCfg[key].includes(n) ? slideCfg[key].filter(x => x !== n) : slideCfg[key].concat(n);
+          saveSlide(); slideMode = true; buildItems(items[i]); draw();
+        })));
+        hideRow.append(line);
+      };
+      hideLine("まとめ", "hideGroups", allGroups(), n => n);
+      hideLine("タグ", "hideTags", allTags(), n => "#" + n);
+      if (!hideRow.children.length) hideRow.append(el("span", {class:"lb-sub", text:"まとめ・タグのついたリンクがまだありません"}));
       const done = el("button", {type:"button", class:"btn primary lb-done", text:"完了"});
       done.onclick = () => { panelOpen = false; draw(); };
       box.append(done);
