@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-<!-- build 2026-12-20 23:36 JST -->
+<!-- build 2026-12-20 23:45 JST -->
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow, noarchive">
@@ -164,6 +164,17 @@ html,body{max-width:100%;overflow-x:hidden}
 @media (hover:hover){.tile .acts{opacity:0;transition:opacity .15s}.tile:hover .acts,.tile:focus-within .acts{opacity:1}}
 @media (max-width:600px){#list.cards{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.tile-body{padding:7px 9px 9px}.tile-title{font-size:13px}.tile-line{gap:6px;font-size:11px}.tile-line .g-wide{display:none}.tile-line .g-narrow{display:inline-block}}
 .pic.play::after,.thumbs .pic.play::after{content:"▶";position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:34px;height:34px;border-radius:50%;background:rgba(10,8,16,.6);color:#fff;font-size:14px;line-height:34px;text-align:center;padding-left:3px;box-sizing:border-box;pointer-events:none}
+.lightbox .lb-panel{position:fixed;left:50%;transform:translateX(-50%);bottom:64px;width:min(560px,calc(100% - 24px));max-height:min(68vh,560px);overflow:auto;background:var(--surface);color:var(--ink);border-radius:14px;padding:6px 16px 14px;z-index:3;box-shadow:0 10px 40px rgba(0,0,0,.45);text-align:left}
+.lightbox .lb-panel h4{margin:12px 0 6px;font-size:12px;color:var(--muted);font-weight:700}
+.lightbox .lb-row{display:flex;flex-wrap:wrap;gap:6px}
+.lightbox .lb-row .chip{padding:4px 11px;font-size:13px}
+.lightbox .lb-row .lb-cat{font-weight:700}
+.lightbox .lb-speed{align-items:center;flex-wrap:nowrap}
+.lightbox .lb-speed input{flex:1;min-width:0;accent-color:var(--accent)}
+.lightbox .lb-sec{flex:0 0 3.5em;text-align:right;font-variant-numeric:tabular-nums;font-weight:700}
+.lightbox .lb-done{display:block;width:100%;margin-top:14px}
+@media (max-width:600px){.lightbox .lb-t{display:none}.lightbox .lb-bar{gap:8px}}
+.lightbox .lb-empty{color:#fff;font-size:14px;opacity:.9;text-align:center;padding:0 16px}
 .lightbox .lb-bar{position:fixed;left:0;right:0;bottom:16px;display:flex;justify-content:center;gap:10px}
 .lightbox .lb-bar button,.lightbox .lb-bar a{border:1px solid rgba(255,255,255,.35);background:rgba(255,255,255,.12);color:#fff;border-radius:999px;padding:7px 16px;font:inherit;font-size:13px;text-decoration:none;cursor:pointer}
 .add-thumbs{display:flex;gap:6px;flex-wrap:wrap}
@@ -841,65 +852,157 @@ html.offline .count::after{content:"・オフライン（前回の内容）";col
   // ---------- 画像の拡大表示 ----------
   // 一覧に今出ているサムネイルを上から順にたどる（投稿をまたいで前後へ移れる）
   // スライドショー：一定時間ごとに次の画像へ（最後まで行ったら最初に戻る）。動画は流さずサムネイルを出す
-  const SLIDE_MS = 4000;
+  // 設定（速さ・シャッフル・動画を飛ばす）は端末に覚えておく
+  const slideCfg = {sec:4, shuffle:false, skipVideo:false};
+  try { Object.assign(slideCfg, JSON.parse(localStorage.getItem("seiyu-slide") || "{}")); } catch(e) {}
+  slideCfg.sec = Math.min(60, Math.max(1, Math.round(+slideCfg.sec) || 4));
+  const saveSlide = () => { try { localStorage.setItem("seiyu-slide", JSON.stringify(slideCfg)); } catch(e) {} };
   let lbNav = null, lbToggle = null, lbTimer = null;
   function openLightbox(start, autoplay){
     const lb = $("lightbox");
-    const items = [...document.querySelectorAll("#list .pic")].map(x => x.lbItem).filter(Boolean);
-    let i = Math.max(0, items.indexOf(start.lbItem));
-    let shown = 0;
-    let playing = !!autoplay && items.length > 1;
-    const go = d => { const j = i + d; if (j < 0 || j >= items.length) return; i = j; draw(); };
+    // slideMode：このスライドショー中はシャッフル・動画を飛ばすの設定を使う（ふだんの拡大表示は一覧の順のまま）
+    let slideMode = !!autoplay, playing = !!autoplay, panelOpen = false, shown = 0;
+    let items = [], i = 0;
+    // 画像の並びを一覧から作る。keep があればその画像から（シャッフル中は keep を先頭に）
+    const buildItems = keep => {
+      const all = [...document.querySelectorAll("#list .pic")].map(x => x.lbItem).filter(Boolean);
+      let list = slideMode && slideCfg.skipVideo ? all.filter(it => !(it.p.yt || it.p.xvideo)) : all.slice();
+      if (slideMode && slideCfg.shuffle) {
+        for (let a = list.length - 1; a > 0; a--) { const b = Math.floor(Math.random() * (a + 1)); [list[a], list[b]] = [list[b], list[a]]; }
+        if (keep) { list = list.filter(x => x !== keep); list.unshift(keep); }
+        items = list; i = 0; return;
+      }
+      items = list;
+      i = 0;
+      if (keep) {
+        const k = list.indexOf(keep);
+        if (k >= 0) i = k;
+        else { const o = all.indexOf(keep); const n = all.slice(o + 1).find(x => list.includes(x)); i = n ? list.indexOf(n) : 0; }
+      }
+    };
+    buildItems(autoplay && !slideCfg.shuffle ? start.lbItem : autoplay ? null : start.lbItem);
+    if (items.length < 2) playing = false;
+    const go = d => { if (!items.length) return; const j = i + d; if (j < 0 || j >= items.length) return; i = j; draw(); };
     const schedule = () => {
       clearTimeout(lbTimer);
-      if (!playing) return;
+      if (!playing || panelOpen || items.length < 2) return;
       // 次の画像を先に読み込んでおく
       const n = items[(i + 1) % items.length];
       if (n && !n.p.yt) { const pre = new Image(); pre.referrerPolicy = "no-referrer"; pre.src = n.p.full; }
-      lbTimer = setTimeout(() => { if (lb.hidden) return; i = (i + 1) % items.length; draw(); }, SLIDE_MS);
+      lbTimer = setTimeout(() => { if (lb.hidden) return; i = (i + 1) % items.length; draw(); }, slideCfg.sec * 1000);
     };
-    const toggle = () => { if (items.length < 2) return; playing = !playing; draw(); };
+    const toggle = () => {
+      if (playing) { playing = false; draw(); return; }
+      if (!slideMode) { slideMode = true; buildItems(items[i]); }
+      if (items.length < 2) return;
+      playing = true; draw();
+    };
     lbNav = go; lbToggle = toggle;
-    const draw = () => {
-      const { p, r } = items[i];
-      const now = ++shown;
-      let img = el("img", {src:p.full, alt:"", referrerpolicy:"no-referrer"});
-      img.onerror = () => { if (img.src !== p.thumb) img.src = p.thumb; };
-      // 画像の左半分を押すと前、右半分で次（矢印のカーソルで示す）
-      const side = e => { const b = img.getBoundingClientRect(); return e.clientX < b.left + b.width / 2 ? -1 : 1; };
-      img.onmousemove = e => { const d = side(e); img.style.cursor = (d < 0 ? i > 0 : i < items.length - 1) ? (d < 0 ? "w-resize" : "e-resize") : "default"; };
-      img.onclick = e => { e.stopPropagation(); go(side(e)); };
-      const note = el("div", {class:"lb-note"});
-      if (playing) {
-        // スライドショー中は動画を流さない（止めると流れる）
-      } else if (p.yt) {
-        img = el("iframe", {class:"lb-yt", src:"https://www.youtube-nocookie.com/embed/" + p.yt + "?autoplay=1&playsinline=1", allow:"autoplay; encrypted-media; fullscreen; picture-in-picture", allowfullscreen:"", referrerpolicy:"strict-origin-when-cross-origin", title:"YouTube"});
-      } else if (p.xvideo) {
-        note.textContent = "動画を読み込んでいます…";
-        xVideo(r.url, p.full).then(v => {
-          if (now !== shown || lb.hidden) return;
-          const video = el("video", {src:v.url, poster:p.full, controls:"", autoplay:"", playsinline:""});
-          if (v.gif) { video.muted = true; video.loop = true; }
-          img.replaceWith(video);
-          note.remove();
-        }).catch(() => { if (now === shown) note.textContent = "動画を読み込めませんでした。「元の投稿を開く」で見てください"; });
+
+    // 絞り込み・設定のパネル（開いている間は止まる）
+    const panel = () => {
+      const box = el("div", {class:"lb-panel"});
+      box.onclick = e => e.stopPropagation();
+      const sec = (title, ...kids) => { box.append(el("h4", {text:title})); const row = el("div", {class:"lb-row"}); kids.forEach(k => row.append(k)); box.append(row); return row; };
+      // 絞り込みを変えたら一覧を作り直して、新しい並びの最初から
+      const refilter = () => { buildItems(null); draw(); };
+      const pk = (s, v) => () => { pick(s, v); refilter(); };
+      const fav = chip("♥\uFE0E お気に入りだけ", state.favOnly, () => { state.favOnly = !state.favOnly; save(); render(); refilter(); });
+      sec("絞り込み", fav);
+      const people = sortPeople([...new Set([].concat(...ROWS.map(r => r.people)))]);
+      if (people.length) sec("出演者", ...["すべて", ...people].map(p => chip(p, isOn("person", p), pk("person", p))));
+      const kinds = KINDS.concat([...new Set(ROWS.map(r => r.kind).filter(k => k && !KINDS.includes(k)))]);
+      sec("種類", ...["すべて", ...kinds].map(k => chip(k, isOn("kind", k), pk("kind", k))));
+      const groups = allGroups();
+      if (groups.length) {
+        const row = sec("まとめ", chip("すべて", isOn("group", "すべて"), pk("group", "すべて")));
+        const cats = groupCatMap();
+        GROUP_CATS.forEach(cat => {
+          const list = groups.filter(g => cats[g] === cat);
+          if (!list.length) return;
+          const all = list.every(g => state.group.includes(g));
+          // 見出しの名前を押すと中のまとめを全部選ぶ（全部選ばれていれば全部外す）
+          const head = chip(cat + "（全部）", all, () => {
+            state.group = all ? state.group.filter(g => !list.includes(g)) : state.group.concat(list.filter(g => !state.group.includes(g)));
+            save(); render(); refilter();
+          });
+          head.classList.add("lb-cat");
+          row.append(head, ...list.map(g => chip(g, isOn("group", g), pk("group", g))));
+        });
       }
-      // 上：どの投稿の画像か（同じ投稿に複数あるときは何枚目か）
-      const k = r.pics.indexOf(p);
-      const cap = el("div", {class:"lb-cap", text:(r.person ? r.people.join("・") + "　" : "") + (r.title || r.url) + (r.pics.length > 1 ? "（" + (k + 1) + " / " + r.pics.length + "）" : "")});
+      // 速さ：1〜60秒（つまみと − ＋）
+      const label = el("span", {class:"lb-sec", text:slideCfg.sec + "秒"});
+      const range = el("input", {type:"range", min:"1", max:"60", step:"1", "aria-label":"切り替わる速さ（秒）"});
+      range.value = String(slideCfg.sec);
+      const setSec = v => { slideCfg.sec = Math.min(60, Math.max(1, v)); range.value = String(slideCfg.sec); label.textContent = slideCfg.sec + "秒"; saveSlide(); };
+      range.oninput = () => setSec(+range.value);
+      const minus = el("button", {type:"button", class:"chip", "aria-label":"1秒短く", text:"−"}); minus.onclick = () => setSec(slideCfg.sec - 1);
+      const plus = el("button", {type:"button", class:"chip", "aria-label":"1秒長く", text:"＋"}); plus.onclick = () => setSec(slideCfg.sec + 1);
+      sec("切り替わる速さ", minus, range, plus, label).classList.add("lb-speed");
+      // シャッフル・動画を飛ばす（変えたら今の画像はそのままで並びを作り直す）
+      const opt = (key, text) => chip(text, slideCfg[key], () => { slideCfg[key] = !slideCfg[key]; saveSlide(); slideMode = true; buildItems(items[i]); draw(); });
+      sec("並び", opt("shuffle", "シャッフル"), opt("skipVideo", "動画を飛ばす"));
+      const done = el("button", {type:"button", class:"btn primary lb-done", text:"完了"});
+      done.onclick = () => { panelOpen = false; draw(); };
+      box.append(done);
+      return box;
+    };
+
+    const draw = () => {
+      const keepScroll = (lb.querySelector(".lb-panel") || {}).scrollTop || 0;
       const bar = el("div", {class:"lb-bar"});
-      // 前・次は画面の左右の端に矢印だけで出す（端まで来たら出さない）
-      const prev = el("button", {type:"button", class:"lb-nav lb-prev", "aria-label":"前の画像"}, el("span", {text:"‹"})); prev.onclick = e => { e.stopPropagation(); go(-1); };
-      const next = el("button", {type:"button", class:"lb-nav lb-next", "aria-label":"次の画像"}, el("span", {text:"›"})); next.onclick = e => { e.stopPropagation(); go(1); };
-      prev.hidden = i === 0; next.hidden = i === items.length - 1;
-      const orig = el("a", {href:safeUrl(r.url), target:"_blank", rel:"noopener", text:"元の投稿を開く"});
-      orig.onclick = e => e.stopPropagation();
       const close = el("button", {type:"button", text:"閉じる"});
-      const play = el("button", {type:"button", class:"lb-play", text:playing ? "❚❚ 止める" : "▶\uFE0E スライドショー"});
-      play.onclick = e => { e.stopPropagation(); toggle(); };
-      play.hidden = items.length < 2;
-      bar.append(play, orig, close);
-      lb.replaceChildren(cap, img, note, prev, next, bar);
+      const gear = el("button", {type:"button", class:"lb-gear", "aria-label":"絞り込み・設定"}, "⚙\uFE0E", el("span", {class:"lb-t", text:" 絞り込み・設定"}));
+      gear.onclick = e => { e.stopPropagation(); panelOpen = !panelOpen; draw(); };
+      const kids = [];
+      if (!items.length) {
+        // 絞り込みで画像が0枚になったとき
+        kids.push(el("div", {class:"lb-empty", text:"画像のあるリンクがありません。絞り込みを変えてください"}));
+        bar.append(gear, close);
+      } else {
+        const { p, r } = items[i];
+        const now = ++shown;
+        let img = el("img", {src:p.full, alt:"", referrerpolicy:"no-referrer"});
+        img.onerror = () => { if (img.src !== p.thumb) img.src = p.thumb; };
+        // 画像の左半分を押すと前、右半分で次（矢印のカーソルで示す）
+        const side = e => { const b = img.getBoundingClientRect(); return e.clientX < b.left + b.width / 2 ? -1 : 1; };
+        img.onmousemove = e => { const d = side(e); img.style.cursor = (d < 0 ? i > 0 : i < items.length - 1) ? (d < 0 ? "w-resize" : "e-resize") : "default"; };
+        img.onclick = e => { e.stopPropagation(); go(side(e)); };
+        const note = el("div", {class:"lb-note"});
+        if (playing || panelOpen) {
+          // スライドショー中・パネルを開いている間は動画を流さない（止めると流れる）
+        } else if (p.yt) {
+          img = el("iframe", {class:"lb-yt", src:"https://www.youtube-nocookie.com/embed/" + p.yt + "?autoplay=1&playsinline=1", allow:"autoplay; encrypted-media; fullscreen; picture-in-picture", allowfullscreen:"", referrerpolicy:"strict-origin-when-cross-origin", title:"YouTube"});
+        } else if (p.xvideo) {
+          note.textContent = "動画を読み込んでいます…";
+          xVideo(r.url, p.full).then(v => {
+            if (now !== shown || lb.hidden) return;
+            const video = el("video", {src:v.url, poster:p.full, controls:"", autoplay:"", playsinline:""});
+            if (v.gif) { video.muted = true; video.loop = true; }
+            img.replaceWith(video);
+            note.remove();
+          }).catch(() => { if (now === shown) note.textContent = "動画を読み込めませんでした。「元の投稿を開く」で見てください"; });
+        }
+        // 上：どの投稿の画像か（同じ投稿に複数あるときは何枚目か）
+        const k = r.pics.indexOf(p);
+        const cap = el("div", {class:"lb-cap", text:(r.person ? r.people.join("・") + "　" : "") + (r.title || r.url) + (r.pics.length > 1 ? "（" + (k + 1) + " / " + r.pics.length + "）" : "")});
+        // 前・次は画面の左右の端に矢印だけで出す（端まで来たら出さない）
+        const prev = el("button", {type:"button", class:"lb-nav lb-prev", "aria-label":"前の画像"}, el("span", {text:"‹"})); prev.onclick = e => { e.stopPropagation(); go(-1); };
+        const next = el("button", {type:"button", class:"lb-nav lb-next", "aria-label":"次の画像"}, el("span", {text:"›"})); next.onclick = e => { e.stopPropagation(); go(1); };
+        prev.hidden = i === 0; next.hidden = i === items.length - 1;
+        const orig = el("a", {href:safeUrl(r.url), target:"_blank", rel:"noopener"}, "元の投稿", el("span", {class:"lb-t", text:"を開く"}));
+        orig.onclick = e => e.stopPropagation();
+        // スマホでは記号だけ（下のボタンが1行に収まるように）
+        const play = el("button", {type:"button", class:"lb-play", "aria-label":playing ? "止める" : "スライドショー"}, playing ? "❚❚" : "▶\uFE0E", el("span", {class:"lb-t", text:playing ? " 止める" : " スライドショー"}));
+        play.onclick = e => { e.stopPropagation(); toggle(); };
+        play.hidden = items.length < 2;
+        bar.append(play, gear, orig, close);
+        kids.push(cap, img, note, prev, next);
+      }
+      kids.push(bar);
+      if (panelOpen) kids.push(panel());
+      lb.replaceChildren(...kids);
+      if (panelOpen) lb.querySelector(".lb-panel").scrollTop = keepScroll;
       schedule();
     };
     lb.onclick = e => { if (e.target === lb || e.target.textContent === "閉じる") closeLightbox(); };
