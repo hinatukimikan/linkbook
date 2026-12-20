@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-<!-- build 2026-12-20 23:57 JST -->
+<!-- build 2026-12-21 00:00 JST -->
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow, noarchive">
@@ -173,6 +173,7 @@ html,body{max-width:100%;overflow-x:hidden}
 .lightbox .lb-selnow{flex:1;min-width:0;text-align:right;font-weight:400;font-size:12px;color:var(--accent);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .lightbox .lb-row .chip{padding:4px 11px;font-size:13px}
 .lightbox .lb-row .lb-cat{font-weight:700}
+.lightbox .lb-unit{flex-basis:100%;display:flex;flex-wrap:wrap;gap:6px;padding-top:6px;border-top:1px dashed var(--line)}
 .lightbox .lb-speed{align-items:center;flex-wrap:nowrap}
 .lightbox .lb-speed input{flex:1;min-width:0;accent-color:var(--accent)}
 .lightbox .lb-sec{flex:0 0 3.5em;text-align:right;font-variant-numeric:tabular-nums;font-weight:700}
@@ -927,7 +928,27 @@ html.offline .count::after{content:"・オフライン（前回の内容）";col
       const fav = chip("♥\uFE0E お気に入りだけ", state.favOnly, () => { state.favOnly = !state.favOnly; save(); render(); refilter(); });
       sec("絞り込み", fav);
       const people = sortPeople([...new Set([].concat(...ROWS.map(r => r.people)))]);
-      if (people.length) fold("person", "出演者", ...["すべて", ...people].map(p => chip(p, isOn("person", p), pk("person", p))));
+      if (people.length) {
+        // ユニット別に並べる。ユニット名を押すと、そのユニットの人を全部選ぶ（全部選ばれていれば全部外す）
+        const row = fold("person", "出演者", chip("すべて", isOn("person", "すべて"), pk("person", "すべて")));
+        const line = (name, list) => {
+          if (!list.length) return;
+          const all = list.every(p => state.person.includes(p));
+          const head = chip(name, all, () => {
+            state.person = all ? state.person.filter(p => !list.includes(p)) : state.person.concat(list.filter(p => !state.person.includes(p)));
+            save(); render(); refilter();
+          });
+          head.classList.add("lb-cat");
+          row.append(el("div", {class:"lb-unit"}, head, ...list.map(p => chip(p, isOn("person", p), pk("person", p)))));
+        };
+        const inUnit = new Set();
+        CAST.forEach(([unit, members]) => {
+          const list = members.map(m => m[0]).filter(n => people.includes(n));
+          list.forEach(n => inUnit.add(n));
+          line(unit, list);
+        });
+        line("その他", people.filter(p => !inUnit.has(p)));
+      }
       const kinds = KINDS.concat([...new Set(ROWS.map(r => r.kind).filter(k => k && !KINDS.includes(k)))]);
       fold("kind", "種類", ...["すべて", ...kinds].map(k => chip(k, isOn("kind", k), pk("kind", k))));
       const groups = allGroups();
